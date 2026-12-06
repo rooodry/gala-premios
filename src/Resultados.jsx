@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'react'
-import { supabase, ADMIN_EMAIL } from './supabaseClient'
 import { useCallback, useEffect, useState } from 'react'
+import { supabase, ADMIN_EMAIL } from './supabaseClient'
 
 const PUNTOS_PODIO = { 1: 3, 2: 2, 3: 1 }
 const MEDALLA_INFO = {
@@ -53,7 +52,7 @@ const ESTILOS_ANIMACIONES = `
 `
 
 export default function Resultados({ session, mostrarMedia = false }) {
-  const [seccionActiva, setSeccionActiva] = useState(null) // null | 'normales' | 'especiales' | 'campeon'
+  const [seccionActiva, setSeccionActiva] = useState(null) // null | 'normales' | 'especiales' | 'campeon' | 'morosos'
   const [premioEspecialActivoId, setPremioEspecialActivoId] = useState(null)
   const [indiceNormalActivo, setIndiceNormalActivo] = useState(0)
   const [revelados, setRevelados] = useState({})
@@ -70,19 +69,15 @@ export default function Resultados({ session, mostrarMedia = false }) {
   const [recargando, setRecargando] = useState(false)
   const [error, setError] = useState(null)
   const [totalVotantes, setTotalVotantes] = useState(0)
+  const [radarMorosos, setRadarMorosos] = useState([])
+  const [totalCategoriasVotables, setTotalCategoriasVotables] = useState(0)
   const [top11, setTop11] = useState([])
   const [resultadosEspeciales, setResultadosEspeciales] = useState([])
   const [resultadosNormales, setResultadosNormales] = useState([])
 
   const esAdmin = session.user.email === ADMIN_EMAIL
 
-  useEffect(() => {
-    if (!esAdmin) {
-      setCargando(false)
-      return
-    }
-
-    const calcularResultados = useCallback(async (esRecarga = false) => {
+  const calcularResultados = useCallback(async (esRecarga = false) => {
     if (!esAdmin) {
       setCargando(false)
       return
@@ -95,7 +90,7 @@ export default function Resultados({ session, mostrarMedia = false }) {
     }
     setError(null)
 
-    const [resCand, resPrem, resProp, resRazonesEsp, resVotosNorm, resVotosEsp] = await Promise.all([
+    const [resCand, resPrem, resProp, resRazonesEsp, resVotosNorm, resVotosEsp, resUsuarios] = await Promise.all([
       supabase.from('candidatos').select('id, nombre, foto_url').order('nombre'),
       supabase.from('premios').select('id, titulo, descripcion, tipo').order('created_at', { ascending: false }),
       supabase
@@ -110,7 +105,8 @@ export default function Resultados({ session, mostrarMedia = false }) {
         .not('candidato_especial_id', 'is', null)
         .limit(5000),
       supabase.from('votos_normales').select('premio_id, propuesta_id, usuario_id, puntos').limit(5000),
-      supabase.from('votos_especiales').select('premio_id, candidato_id, usuario_id').limit(5000)
+      supabase.from('votos_especiales').select('premio_id, candidato_id, usuario_id').limit(5000),
+      supabase.rpc('obtener_usuarios_gala')
     ])
 
     if (
@@ -145,8 +141,23 @@ export default function Resultados({ session, mostrarMedia = false }) {
       puntosPorCandidato[c.id] = {
         ...c,
         puntosTotales: 0,
+        especialesGanados: 0,
+        oros: 0,
+        platas: 0,
+        nominaciones: 0,
+        especialesDestacados: [],
+        propuestasDestacadas: [],
         desglose: []
       }
+    })
+
+    // Contar nominaciones totales en premios normales
+    propuestas.forEach((pr) => {
+      ;(pr.propuesta_candidatos || []).forEach((pc) => {
+        if (puntosPorCandidato[pc.candidato_id]) {
+          puntosPorCandidato[pc.candidato_id].nominaciones += 1
+        }
+      })
     })
 
     // --- 1. PREMIOS ESPECIALES (+5 pts al ganador; desempate por nº de razones) ---
@@ -180,9 +191,16 @@ export default function Resultados({ session, mostrarMedia = false }) {
         const desempatePorRazones = empatadosAVotos.length > ganadores.length
 
         ganadores.forEach((g) => {
-          if (puntosPorCandidato[g.candidato.id]) {
-            puntosPorCandidato[g.candidato.id].puntosTotales += 5
-            puntosPorCandidato[g.candidato.id].desglose.push({
+          const entry = puntosPorCandidato[g.candidato.id]
+          if (entry) {
+            entry.puntosTotales += 5
+            entry.especialesGanados += 1
+            entry.especialesDestacados.push({
+              premioTitulo: premio.titulo,
+              votos: g.votos,
+              razones: g.razones
+            })
+            entry.desglose.push({
               premio: premio.titulo,
               detalle: 'Ganador Premio Especial',
               puntos: 5
@@ -234,9 +252,18 @@ export default function Resultados({ session, mostrarMedia = false }) {
           top3.push({ ...actual, posicion, puntosGala })
 
           actual.nominados.forEach((nom) => {
-            if (puntosPorCandidato[nom.id]) {
-              puntosPorCandidato[nom.id].puntosTotales += puntosGala
-              puntosPorCandidato[nom.id].desglose.push({
+            const entry = puntosPorCandidato[nom.id]
+            if (entry) {
+              entry.puntosTotales += puntosGala
+              if (posicion === 1) entry.oros += 1
+              if (posicion === 2) entry.platas += 1
+              entry.propuestasDestacadas.push({
+                ...actual,
+                premioTitulo: premio.titulo,
+                posicion,
+                puntosGala
+              })
+              entry.desglose.push({
                 premio: premio.titulo,
                 detalle: `${MEDALLA_INFO[posicion].icono} ${actual.titulo}`,
                 puntos: puntosGala
@@ -248,11 +275,86 @@ export default function Resultados({ session, mostrarMedia = false }) {
         return { premio, top3 }
       })
 
-    // --- 3. TOP 11 GENERAL ---
-    const rankingFinal = Object.values(puntosPorCandidato).sort(
-      (a, b) => b.puntosTotales - a.puntosTotales || a.nombre.localeCompare(b.nombre)
-    )
+    // --- 3. TOP 11 GENERAL (con desempate real) ---
+    const rankingFinal = Object.values(puntosPorCandidato)
+      .map((c) => ({
+        ...c,
+        propuestasDestacadas: [...c.propuestasDestacadas].sort(
+          (a, b) => a.posicion - b.posicion || b.puntosVotacion - a.puntosVotacion
+        )
+      }))
+      .sort(
+        (a, b) =>
+          b.puntosTotales - a.puntosTotales ||
+          b.especialesGanados - a.especialesGanados ||
+          b.oros - a.oros ||
+          b.platas - a.platas ||
+          b.nominaciones - a.nominaciones ||
+          a.nombre.localeCompare(b.nombre)
+      )
 
+    // --- 4. LOS PESAOS QUE NO VOTAN ---
+    const premiosVotables = premios
+      .map((p) => {
+        if (p.tipo === 'especial') {
+          return { ...p, votosRequeridos: 1 }
+        }
+        const numProps = propuestas.filter((pr) => pr.premio_id === p.id).length
+        return { ...p, votosRequeridos: Math.min(3, numProps) }
+      })
+      .filter((p) => p.votosRequeridos > 0)
+
+    const usuariosLista = resUsuarios.error ? [] : resUsuarios.data || []
+
+    const estadoUsuarios = usuariosLista
+      .map((u) => {
+        let completadas = 0
+        let votosEmitidos = 0
+        const pendientes = []
+
+        premiosVotables.forEach((p) => {
+          if (p.tipo === 'especial') {
+            const yaVoto = votosEspeciales.some(
+              (v) => v.usuario_id === u.id && v.premio_id === p.id
+            )
+            if (yaVoto) {
+              completadas += 1
+              votosEmitidos += 1
+            } else {
+              pendientes.push(`${p.titulo} (Especial)`)
+            }
+          } else {
+            const count = votosNormales.filter(
+              (v) => v.usuario_id === u.id && v.premio_id === p.id
+            ).length
+            votosEmitidos += count
+            if (count >= p.votosRequeridos) {
+              completadas += 1
+            } else {
+              pendientes.push(
+                count > 0 ? `${p.titulo} (${count}/${p.votosRequeridos})` : p.titulo
+              )
+            }
+          }
+        })
+
+        return {
+          ...u,
+          completadas,
+          votosEmitidos,
+          pendientes,
+          completo: premiosVotables.length > 0 && completadas === premiosVotables.length
+        }
+      })
+      .sort(
+        (a, b) =>
+          a.completadas - b.completadas ||
+          a.votosEmitidos - b.votosEmitidos ||
+          a.nombre.localeCompare(b.nombre)
+      )
+
+    setTotalCategoriasVotables(premiosVotables.length)
+    setRadarMorosos(estadoUsuarios)
     setResultadosEspeciales(resEspCalculados)
     setResultadosNormales(resNormCalculados)
     setTop11(rankingFinal)
@@ -263,9 +365,6 @@ export default function Resultados({ session, mostrarMedia = false }) {
   useEffect(() => {
     calcularResultados(false)
   }, [calcularResultados])
-
-    calcularResultados()
-  }, [esAdmin])
 
   // Pasar de diapositiva con flechas del teclado en Premios Normales
   useEffect(() => {
@@ -508,7 +607,6 @@ export default function Resultados({ session, mostrarMedia = false }) {
   )
 
   const renderBarraVolver = (tituloSeccion) => (
-    
     <div
       style={{
         display: 'flex',
@@ -591,15 +689,34 @@ export default function Resultados({ session, mostrarMedia = false }) {
             justifyContent: 'space-between',
             alignItems: 'center',
             flexWrap: 'wrap',
-            gap: '0.5rem',
+            gap: '0.8rem',
             marginBottom: '1.8rem'
           }}
         >
           <h1 style={{ margin: 0 }}>Resultados de la Gala</h1>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
             <span style={{ padding: '0.35rem 0.85rem', borderRadius: 20, background: '#333', fontSize: '0.9rem' }}>
-              Participación: <strong>{totalVotantes}</strong> {totalVotantes === 1 ? 'votante' : 'votantes'}
+              Participación: <strong>{totalVotantes}</strong> / {radarMorosos.length || '?'}
             </span>
+            <button
+              type="button"
+              onClick={() => {
+                setSeccionActiva('morosos')
+                window.scrollTo({ top: 0, behavior: 'smooth' })
+              }}
+              style={{
+                padding: '0.4rem 0.85rem',
+                borderRadius: 8,
+                cursor: 'pointer',
+                fontWeight: 'bold',
+                fontSize: '0.85rem',
+                border: '1px solid #ff9800',
+                background: 'rgba(255, 152, 0, 0.12)',
+                color: '#ff9800'
+              }}
+            >
+              🕵️ Los pesaos que no votan
+            </button>
             {renderBotonRecargar()}
           </div>
         </div>
@@ -640,7 +757,144 @@ export default function Resultados({ session, mostrarMedia = false }) {
     )
   }
 
-  // --- SECCIÓN 1: PREMIOS NORMALES (SLIDESHOW + REVELAR AL CLIC, SIN MOSTRAR PUNTOS DE GALA) ---
+  // --- LOS PESAOS QUE NO VOTAN (SOLO ADMIN) ---
+  if (seccionActiva === 'morosos') {
+    const pendientesLista = radarMorosos.filter((u) => !u.completo)
+    const completadosCount = radarMorosos.length - pendientesLista.length
+
+    const copiarAvisoWhatsApp = () => {
+      if (pendientesLista.length === 0) return
+      const lineas = pendientesLista.map(
+        (u) => `- ${u.nombre} (${u.completadas}/${totalCategoriasVotables})`
+      )
+      const texto = `Faltan por terminar de votar en la Gala:\n${lineas.join('\n')}`
+      navigator.clipboard.writeText(texto)
+      alert('Lista copiada al portapapeles para pegar en WhatsApp.')
+    }
+
+    return (
+      <div>
+        {renderBarraVolver('🕵️ Los pesaos que no votan')}
+
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '0.8rem',
+            marginBottom: '1.5rem',
+            padding: '1rem 1.2rem',
+            borderRadius: 12,
+            border: '1px solid #444',
+            background: 'rgba(255, 255, 255, 0.03)'
+          }}
+        >
+          <div>
+            <strong>{completadosCount}</strong> de <strong>{radarMorosos.length}</strong> han completado todas las categorías ({totalCategoriasVotables}).
+          </div>
+
+          {pendientesLista.length > 0 && (
+            <button
+              type="button"
+              onClick={copiarAvisoWhatsApp}
+              style={{
+                padding: '0.45rem 0.9rem',
+                borderRadius: 8,
+                cursor: 'pointer',
+                fontWeight: 'bold',
+                fontSize: '0.85rem',
+                border: '1px solid #25D366',
+                background: 'rgba(37, 211, 102, 0.14)',
+                color: '#25D366'
+              }}
+            >
+              📋 Copiar aviso para WhatsApp
+            </button>
+          )}
+        </div>
+
+        {radarMorosos.length === 0 ? (
+          <p style={{ opacity: 0.7 }}>No se pudieron cargar los usuarios registrados.</p>
+        ) : (
+          <div style={{ display: 'grid', gap: '0.8rem' }}>
+            {radarMorosos.map((u) => {
+              const colorEstado = u.completo
+                ? '#4caf50'
+                : u.votosEmitidos > 0
+                  ? '#ff9800'
+                  : '#ff6b6b'
+              const etiquetaEstado = u.completo
+                ? '✓ Completo'
+                : u.votosEmitidos > 0
+                  ? '⏳ A medias'
+                  : '✕ Sin votar'
+
+              return (
+                <div
+                  key={u.id}
+                  style={{
+                    border: `1px solid ${colorEstado}`,
+                    borderRadius: 12,
+                    padding: '1rem 1.2rem',
+                    background: 'rgba(255, 255, 255, 0.02)'
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: '0.6rem'
+                    }}
+                  >
+                    <div>
+                      <strong style={{ fontSize: '1.05rem' }}>{u.nombre}</strong>
+                      <div style={{ fontSize: '0.8rem', opacity: 0.6 }}>{u.email}</div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                      <span style={{ fontWeight: 'bold', fontSize: '0.95rem' }}>
+                        {u.completadas} / {totalCategoriasVotables} categorías
+                      </span>
+                      <span
+                        style={{
+                          padding: '0.25rem 0.65rem',
+                          borderRadius: 16,
+                          fontSize: '0.8rem',
+                          fontWeight: 'bold',
+                          border: `1px solid ${colorEstado}`,
+                          color: colorEstado
+                        }}
+                      >
+                        {etiquetaEstado}
+                      </span>
+                    </div>
+                  </div>
+
+                  {u.pendientes.length > 0 && (
+                    <details style={{ marginTop: '0.6rem', fontSize: '0.85rem', opacity: 0.85 }}>
+                      <summary style={{ cursor: 'pointer' }}>
+                        Ver qué le falta ({u.pendientes.length})
+                      </summary>
+                      <ul style={{ margin: '0.4rem 0 0 0', paddingLeft: '1.3rem' }}>
+                        {u.pendientes.map((cat, idx) => (
+                          <li key={idx}>{cat}</li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  // --- SECCIÓN 1: PREMIOS NORMALES (SLIDESHOW + REVELAR AL CLIC) ---
   if (seccionActiva === 'normales') {
     const total = resultadosNormales.length
     const indiceSeguro = Math.min(indiceNormalActivo, Math.max(total - 1, 0))
@@ -898,7 +1152,7 @@ export default function Resultados({ session, mostrarMedia = false }) {
     )
   }
 
-  // --- SECCIÓN 2: PREMIOS ESPECIALES (CAJAS CLICABLES -> GANADOR + RAZONES, SIN MOSTRAR +5 PTS) ---
+  // --- SECCIÓN 2: PREMIOS ESPECIALES ---
   if (seccionActiva === 'especiales') {
     const especialSeleccionado = resultadosEspeciales.find(
       (item) => item.premio.id === premioEspecialActivoId
