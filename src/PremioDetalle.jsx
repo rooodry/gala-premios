@@ -3,7 +3,20 @@ import { useParams, Link } from 'react-router-dom'
 import { supabase, ADMIN_EMAIL, DRIVE_FOLDER_URL } from './supabaseClient'
 import { uploadMedia } from './uploadMedia'
 
-const MAX_FILE_SIZE = 40 * 1024 * 1024 // 40 MB
+const MAX_IMAGE_SIZE = 10 * 1024 * 1024 // 10 MB para fotos (límite de Cloudinary)
+const MAX_MEDIA_SIZE = 40 * 1024 * 1024 // 40 MB para vídeo y audio
+
+const validarTamanoArchivo = (file) => {
+  const esImagen = file.type.startsWith('image/')
+  const limite = esImagen ? MAX_IMAGE_SIZE : MAX_MEDIA_SIZE
+
+  if (file.size > limite) {
+    return esImagen
+      ? 'La foto supera el límite de 10 MB. Comprímela o elige una más ligera.'
+      : 'El archivo supera el límite de 40 MB. Comprímelo o elige uno más ligero.'
+  }
+  return null
+}
 
 export default function PremioDetalle({ session, mostrarMedia = true }) {
   const { id } = useParams()
@@ -96,15 +109,16 @@ export default function PremioDetalle({ session, mostrarMedia = true }) {
     }
   }
 
-  const manejarArchivo = (e) => {
+const manejarArchivo = (e) => {
     setErrorForm(null)
     const file = e.target.files?.[0]
     if (!file) {
       setArchivo(null)
       return
     }
-    if (file.size > MAX_FILE_SIZE) {
-      setErrorForm('El archivo supera el límite de 40 MB. Comprímelo o elige uno más ligero.')
+    const errorTamano = validarTamanoArchivo(file)
+    if (errorTamano) {
+      setErrorForm(errorTamano)
       setArchivo(null)
       e.target.value = ''
       return
@@ -198,15 +212,16 @@ export default function PremioDetalle({ session, mostrarMedia = true }) {
     setErrorEdit(null)
   }
 
-  const manejarArchivoEdit = (e) => {
+const manejarArchivoEdit = (e) => {
     setErrorEdit(null)
     const file = e.target.files?.[0]
     if (!file) {
       setEditArchivo(null)
       return
     }
-    if (file.size > MAX_FILE_SIZE) {
-      setErrorEdit('El archivo supera el límite de 40 MB.')
+    const errorTamano = validarTamanoArchivo(file)
+    if (errorTamano) {
+      setErrorEdit(errorTamano)
       setEditArchivo(null)
       e.target.value = ''
       return
@@ -318,7 +333,7 @@ export default function PremioDetalle({ session, mostrarMedia = true }) {
   const renderSelectorArchivo = (archivoActual, setArchivoActual, onChange, disabled, inputRef = null) => (
     <div>
       <label style={{ display: 'block', marginBottom: 6, fontSize: '0.9rem', fontWeight: 'bold' }}>
-        Archivo adjunto opcional (máx. 40 MB)
+        Archivo adjunto opcional (fotos máx. 10 MB · vídeo/audio máx. 40 MB)
       </label>
 
       <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center' }}>
