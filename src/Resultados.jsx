@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { supabase, ADMIN_EMAIL } from './supabaseClient'
+import { useCallback, useEffect, useState } from 'react'
 
 const PUNTOS_PODIO = { 1: 3, 2: 2, 3: 1 }
 const MEDALLA_INFO = {
@@ -66,6 +67,7 @@ export default function Resultados({ session, mostrarMedia = false }) {
   const [focoSuspense, setFocoSuspense] = useState(0)
 
   const [cargando, setCargando] = useState(true)
+  const [recargando, setRecargando] = useState(false)
   const [error, setError] = useState(null)
   const [totalVotantes, setTotalVotantes] = useState(0)
   const [top11, setTop11] = useState([])
@@ -80,221 +82,187 @@ export default function Resultados({ session, mostrarMedia = false }) {
       return
     }
 
-    const calcularResultados = async () => {
-      setCargando(true)
-      setError(null)
-
-      const [resCand, resPrem, resProp, resRazonesEsp, resVotosNorm, resVotosEsp] = await Promise.all([
-        supabase.from('candidatos').select('id, nombre, foto_url').order('nombre'),
-        supabase.from('premios').select('id, titulo, descripcion, tipo').order('created_at', { ascending: false }),
-        supabase
-          .from('propuestas')
-          .select(
-            'id, premio_id, candidato_especial_id, titulo, texto, media_url, media_tipo, drive_url, autor_nombre, propuesta_candidatos(candidato_id, candidatos(id, nombre, foto_url))'
-          )
-          .limit(5000),
-        supabase
-          .from('propuestas')
-          .select('id, premio_id, candidato_especial_id, titulo, texto, media_url, media_tipo, drive_url, autor_nombre')
-          .not('candidato_especial_id', 'is', null)
-          .limit(5000),
-        supabase.from('votos_normales').select('premio_id, propuesta_id, usuario_id, puntos').limit(5000),
-        supabase.from('votos_especiales').select('premio_id, candidato_id, usuario_id').limit(5000)
-      ])
-
-      if (
-        resCand.error ||
-        resPrem.error ||
-        resProp.error ||
-        resRazonesEsp.error ||
-        resVotosNorm.error ||
-        resVotosEsp.error
-      ) {
-        setError('Error al cargar los datos del recuento.')
-        setCargando(false)
-        return
-      }
-
-      const candidatos = resCand.data || []
-      const premios = resPrem.data || []
-      const propuestas = resProp.data || []
-      const razonesEspeciales = resRazonesEsp.data || []
-      const votosNormales = resVotosNorm.data || []
-      const votosEspeciales = resVotosEsp.data || []
-
-      const votantesUnicos = new Set([
-        ...votosNormales.map((v) => v.usuario_id),
-        ...votosEspeciales.map((v) => v.usuario_id)
-      ])
-      setTotalVotantes(votantesUnicos.size)
-
-      // Mapa de puntuación y criterios de desempate por candidato
-      const puntosPorCandidato = {}
-      candidatos.forEach((c) => {
-        puntosPorCandidato[c.id] = {
-          ...c,
-          puntosTotales: 0,
-          especialesGanados: 0,
-          oros: 0,
-          platas: 0,
-          nominaciones: 0,
-          desglose: [],
-          especialesDestacados: [],
-          propuestasDestacadas: []
-        }
-      })
-
-      // Contar nominaciones totales en premios normales (criterio e de desempate)
-      propuestas.forEach((pr) => {
-        if (!pr.candidato_especial_id && pr.propuesta_candidatos) {
-          pr.propuesta_candidatos.forEach((pc) => {
-            const cid = pc.candidato_id || pc.candidatos?.id
-            if (cid && puntosPorCandidato[cid]) {
-              puntosPorCandidato[cid].nominaciones += 1
-            }
-          })
-        }
-      })
-
-      // --- 1. PREMIOS ESPECIALES (+5 pts al ganador; desempate por nº de razones) ---
-      const resEspCalculados = premios
-        .filter((p) => p.tipo === 'especial')
-        .map((premio) => {
-          const votosPremio = votosEspeciales.filter((v) => v.premio_id === premio.id)
-          const conteo = {}
-          votosPremio.forEach((v) => {
-            conteo[v.candidato_id] = (conteo[v.candidato_id] || 0) + 1
-          })
-
-          const ranking = Object.entries(conteo)
-            .map(([candidatoId, votos]) => {
-              const candidato = candidatos.find((c) => c.id === candidatoId)
-              const razones = razonesEspeciales.filter(
-                (pr) =>
-                  String(pr.premio_id) === String(premio.id) &&
-                  String(pr.candidato_especial_id) === String(candidatoId)
-              )
-              return { candidato, votos, razones }
-            })
-            .filter((item) => item.candidato)
-            .sort((a, b) => b.votos - a.votos || b.razones.length - a.razones.length)
-
-          const maxVotos = ranking.length > 0 ? ranking[0].votos : 0
-          const empatadosAVotos = ranking.filter((r) => r.votos === maxVotos && maxVotos > 0)
-
-          const maxRazones = empatadosAVotos.length > 0 ? empatadosAVotos[0].razones.length : 0
-          const ganadores = empatadosAVotos.filter((r) => r.razones.length === maxRazones)
-          const desempatePorRazones = empatadosAVotos.length > ganadores.length
-
-          ganadores.forEach((g) => {
-            const entry = puntosPorCandidato[g.candidato.id]
-            if (entry) {
-              entry.puntosTotales += 5
-              entry.especialesGanados += 1
-              entry.desglose.push({
-                premio: premio.titulo,
-                detalle: 'Ganador Premio Especial',
-                puntos: 5
-              })
-              entry.especialesDestacados.push({
-                premioTitulo: premio.titulo,
-                votos: g.votos,
-                razones: g.razones
-              })
-            }
-          })
-
-          return {
-            premio,
-            totalVotos: votosPremio.length,
-            ranking,
-            ganadores,
-            hayEmpate: ganadores.length > 1,
-            desempatePorRazones
-          }
-        })
-
-      // --- 2. PREMIOS NORMALES (Top 3 propuestas -> +3, +2, +1 a todos sus nominados) ---
-      const resNormCalculados = premios
-        .filter((p) => p.tipo !== 'especial')
-        .map((premio) => {
-          const votosPremio = votosNormales.filter((v) => v.premio_id === premio.id)
-          const propsPremio = propuestas.filter((pr) => pr.premio_id === premio.id)
-
-          const puntosProp = {}
-          votosPremio.forEach((v) => {
-            puntosProp[v.propuesta_id] = (puntosProp[v.propuesta_id] || 0) + v.puntos
-          })
-
-          const ordenadas = propsPremio
-            .map((pr) => ({
-              ...pr,
-              puntosVotacion: puntosProp[pr.id] || 0,
-              nominados: (pr.propuesta_candidatos || []).map((pc) => pc.candidatos).filter(Boolean)
-            }))
-            .filter((pr) => pr.puntosVotacion > 0)
-            .sort((a, b) => b.puntosVotacion - a.puntosVotacion)
-
-          const top3 = []
-          for (let i = 0; i < ordenadas.length; i++) {
-            const actual = ordenadas[i]
-            let posicion = i + 1
-            if (i > 0 && actual.puntosVotacion === ordenadas[i - 1].puntosVotacion) {
-              posicion = top3[i - 1].posicion
-            }
-            if (posicion > 3) break
-
-            const puntosGala = PUNTOS_PODIO[posicion]
-            top3.push({ ...actual, posicion, puntosGala })
-
-            actual.nominados.forEach((nom) => {
-              const entry = puntosPorCandidato[nom.id]
-              if (entry) {
-                entry.puntosTotales += puntosGala
-                if (posicion === 1) entry.oros += 1
-                if (posicion === 2) entry.platas += 1
-                entry.desglose.push({
-                  premio: premio.titulo,
-                  detalle: `${MEDALLA_INFO[posicion].icono} ${actual.titulo}`,
-                  puntos: puntosGala
-                })
-                entry.propuestasDestacadas.push({
-                  ...actual,
-                  premioTitulo: premio.titulo,
-                  posicion,
-                  puntosGala
-                })
-              }
-            })
-          }
-
-          return { premio, top3 }
-        })
-
-      // --- 3. TOP 11 GENERAL CON TUS 5 CRITERIOS DE DESEMPATE ---
-      // a) Más puntos | b) Más especiales | c) Más oros | d) Más platas | e) Más nominaciones
-      const rankingFinal = Object.values(puntosPorCandidato)
-        .map((c) => ({
-          ...c,
-          propuestasDestacadas: [...c.propuestasDestacadas].sort(
-            (a, b) => a.posicion - b.posicion || b.puntosVotacion - a.puntosVotacion
-          )
-        }))
-        .sort(
-          (a, b) =>
-            b.puntosTotales - a.puntosTotales ||
-            b.especialesGanados - a.especialesGanados ||
-            b.oros - a.oros ||
-            b.platas - a.platas ||
-            b.nominaciones - a.nominaciones ||
-            a.nombre.localeCompare(b.nombre)
-        )
-
-      setResultadosEspeciales(resEspCalculados)
-      setResultadosNormales(resNormCalculados)
-      setTop11(rankingFinal)
+    const calcularResultados = useCallback(async (esRecarga = false) => {
+    if (!esAdmin) {
       setCargando(false)
+      return
     }
+
+    if (esRecarga) {
+      setRecargando(true)
+    } else {
+      setCargando(true)
+    }
+    setError(null)
+
+    const [resCand, resPrem, resProp, resRazonesEsp, resVotosNorm, resVotosEsp] = await Promise.all([
+      supabase.from('candidatos').select('id, nombre, foto_url').order('nombre'),
+      supabase.from('premios').select('id, titulo, descripcion, tipo').order('created_at', { ascending: false }),
+      supabase
+        .from('propuestas')
+        .select(
+          'id, premio_id, candidato_especial_id, titulo, texto, media_url, media_tipo, drive_url, autor_nombre, propuesta_candidatos(candidato_id, candidatos(id, nombre, foto_url))'
+        )
+        .limit(5000),
+      supabase
+        .from('propuestas')
+        .select('id, premio_id, candidato_especial_id, titulo, texto, media_url, media_tipo, drive_url, autor_nombre')
+        .not('candidato_especial_id', 'is', null)
+        .limit(5000),
+      supabase.from('votos_normales').select('premio_id, propuesta_id, usuario_id, puntos').limit(5000),
+      supabase.from('votos_especiales').select('premio_id, candidato_id, usuario_id').limit(5000)
+    ])
+
+    if (
+      resCand.error ||
+      resPrem.error ||
+      resProp.error ||
+      resRazonesEsp.error ||
+      resVotosNorm.error ||
+      resVotosEsp.error
+    ) {
+      setError('Error al cargar los datos del recuento.')
+      setCargando(false)
+      setRecargando(false)
+      return
+    }
+
+    const candidatos = resCand.data || []
+    const premios = resPrem.data || []
+    const propuestas = resProp.data || []
+    const razonesEspeciales = resRazonesEsp.data || []
+    const votosNormales = resVotosNorm.data || []
+    const votosEspeciales = resVotosEsp.data || []
+
+    const votantesUnicos = new Set([
+      ...votosNormales.map((v) => v.usuario_id),
+      ...votosEspeciales.map((v) => v.usuario_id)
+    ])
+    setTotalVotantes(votantesUnicos.size)
+
+    const puntosPorCandidato = {}
+    candidatos.forEach((c) => {
+      puntosPorCandidato[c.id] = {
+        ...c,
+        puntosTotales: 0,
+        desglose: []
+      }
+    })
+
+    // --- 1. PREMIOS ESPECIALES (+5 pts al ganador; desempate por nº de razones) ---
+    const resEspCalculados = premios
+      .filter((p) => p.tipo === 'especial')
+      .map((premio) => {
+        const votosPremio = votosEspeciales.filter((v) => v.premio_id === premio.id)
+        const conteo = {}
+        votosPremio.forEach((v) => {
+          conteo[v.candidato_id] = (conteo[v.candidato_id] || 0) + 1
+        })
+
+        const ranking = Object.entries(conteo)
+          .map(([candidatoId, votos]) => {
+            const candidato = candidatos.find((c) => c.id === candidatoId)
+            const razones = razonesEspeciales.filter(
+              (pr) =>
+                String(pr.premio_id) === String(premio.id) &&
+                String(pr.candidato_especial_id) === String(candidatoId)
+            )
+            return { candidato, votos, razones }
+          })
+          .filter((item) => item.candidato)
+          .sort((a, b) => b.votos - a.votos || b.razones.length - a.razones.length)
+
+        const maxVotos = ranking.length > 0 ? ranking[0].votos : 0
+        const empatadosAVotos = ranking.filter((r) => r.votos === maxVotos && maxVotos > 0)
+
+        const maxRazones = empatadosAVotos.length > 0 ? empatadosAVotos[0].razones.length : 0
+        const ganadores = empatadosAVotos.filter((r) => r.razones.length === maxRazones)
+        const desempatePorRazones = empatadosAVotos.length > ganadores.length
+
+        ganadores.forEach((g) => {
+          if (puntosPorCandidato[g.candidato.id]) {
+            puntosPorCandidato[g.candidato.id].puntosTotales += 5
+            puntosPorCandidato[g.candidato.id].desglose.push({
+              premio: premio.titulo,
+              detalle: 'Ganador Premio Especial',
+              puntos: 5
+            })
+          }
+        })
+
+        return {
+          premio,
+          totalVotos: votosPremio.length,
+          ranking,
+          ganadores,
+          hayEmpate: ganadores.length > 1,
+          desempatePorRazones
+        }
+      })
+
+    // --- 2. PREMIOS NORMALES (Top 3 propuestas -> +3, +2, +1 a todos sus nominados) ---
+    const resNormCalculados = premios
+      .filter((p) => p.tipo !== 'especial')
+      .map((premio) => {
+        const votosPremio = votosNormales.filter((v) => v.premio_id === premio.id)
+        const propsPremio = propuestas.filter((pr) => pr.premio_id === premio.id)
+
+        const puntosProp = {}
+        votosPremio.forEach((v) => {
+          puntosProp[v.propuesta_id] = (puntosProp[v.propuesta_id] || 0) + v.puntos
+        })
+
+        const ordenadas = propsPremio
+          .map((pr) => ({
+            ...pr,
+            puntosVotacion: puntosProp[pr.id] || 0,
+            nominados: (pr.propuesta_candidatos || []).map((pc) => pc.candidatos).filter(Boolean)
+          }))
+          .filter((pr) => pr.puntosVotacion > 0)
+          .sort((a, b) => b.puntosVotacion - a.puntosVotacion)
+
+        const top3 = []
+        for (let i = 0; i < ordenadas.length; i++) {
+          const actual = ordenadas[i]
+          let posicion = i + 1
+          if (i > 0 && actual.puntosVotacion === ordenadas[i - 1].puntosVotacion) {
+            posicion = top3[i - 1].posicion
+          }
+          if (posicion > 3) break
+
+          const puntosGala = PUNTOS_PODIO[posicion]
+          top3.push({ ...actual, posicion, puntosGala })
+
+          actual.nominados.forEach((nom) => {
+            if (puntosPorCandidato[nom.id]) {
+              puntosPorCandidato[nom.id].puntosTotales += puntosGala
+              puntosPorCandidato[nom.id].desglose.push({
+                premio: premio.titulo,
+                detalle: `${MEDALLA_INFO[posicion].icono} ${actual.titulo}`,
+                puntos: puntosGala
+              })
+            }
+          })
+        }
+
+        return { premio, top3 }
+      })
+
+    // --- 3. TOP 11 GENERAL ---
+    const rankingFinal = Object.values(puntosPorCandidato).sort(
+      (a, b) => b.puntosTotales - a.puntosTotales || a.nombre.localeCompare(b.nombre)
+    )
+
+    setResultadosEspeciales(resEspCalculados)
+    setResultadosNormales(resNormCalculados)
+    setTop11(rankingFinal)
+    setCargando(false)
+    setRecargando(false)
+  }, [esAdmin])
+
+  useEffect(() => {
+    calcularResultados(false)
+  }, [calcularResultados])
 
     calcularResultados()
   }, [esAdmin])
@@ -521,7 +489,26 @@ export default function Resultados({ session, mostrarMedia = false }) {
     )
   }
 
+  const renderBotonRecargar = () => (
+    <button
+      type="button"
+      onClick={() => calcularResultados(true)}
+      disabled={recargando}
+      style={{
+        padding: '0.4rem 0.85rem',
+        borderRadius: 8,
+        cursor: recargando ? 'not-allowed' : 'pointer',
+        fontWeight: 'bold',
+        fontSize: '0.85rem',
+        opacity: recargando ? 0.6 : 1
+      }}
+    >
+      {recargando ? 'Recargando...' : '↻ Recargar resultados'}
+    </button>
+  )
+
   const renderBarraVolver = (tituloSeccion) => (
+    
     <div
       style={{
         display: 'flex',
@@ -553,7 +540,10 @@ export default function Resultados({ session, mostrarMedia = false }) {
       >
         ← Volver a Resultados
       </button>
-      <h1 style={{ margin: 0, fontSize: '1.6rem' }}>{tituloSeccion}</h1>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem', flexWrap: 'wrap' }}>
+        {renderBotonRecargar()}
+        <h1 style={{ margin: 0, fontSize: '1.6rem' }}>{tituloSeccion}</h1>
+      </div>
     </div>
   )
 
@@ -606,9 +596,12 @@ export default function Resultados({ session, mostrarMedia = false }) {
           }}
         >
           <h1 style={{ margin: 0 }}>Resultados de la Gala</h1>
-          <span style={{ padding: '0.35rem 0.85rem', borderRadius: 20, background: '#333', fontSize: '0.9rem' }}>
-            Participación: <strong>{totalVotantes}</strong> {totalVotantes === 1 ? 'votante' : 'votantes'}
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+            <span style={{ padding: '0.35rem 0.85rem', borderRadius: 20, background: '#333', fontSize: '0.9rem' }}>
+              Participación: <strong>{totalVotantes}</strong> {totalVotantes === 1 ? 'votante' : 'votantes'}
+            </span>
+            {renderBotonRecargar()}
+          </div>
         </div>
 
         <div style={{ display: 'grid', gap: '1.2rem' }}>
@@ -1011,9 +1004,12 @@ export default function Resultados({ session, mostrarMedia = false }) {
           >
             ← Volver a Premios Especiales
           </button>
-          <small style={{ opacity: 0.7 }}>
-            {totalVotos} {totalVotos === 1 ? 'voto emitido' : 'votos emitidos'}
-          </small>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem', flexWrap: 'wrap' }}>
+            <small style={{ opacity: 0.7 }}>
+              {totalVotos} {totalVotos === 1 ? 'voto emitido' : 'votos emitidos'}
+            </small>
+            {renderBotonRecargar()}
+          </div>
         </div>
 
         <section
