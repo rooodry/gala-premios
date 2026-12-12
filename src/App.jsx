@@ -164,7 +164,7 @@ useEffect(() => {
       </header>
 
       <main style={{ maxWidth: 800, margin: '0 auto', padding: '1rem' }}>
-        {premioEnDirecto && !modoGala && (
+        {premioEnDirecto && window.location.pathname !== '/gala' && (
   <div
     style={{
       position: 'sticky',
