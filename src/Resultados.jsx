@@ -1,5 +1,15 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { supabase, ADMIN_EMAIL } from './supabaseClient'
+import {
+  alternarPausaSonido,
+  alternarRedoble,
+  detenerSonido,
+  detenerSonidos,
+  lanzarConfetiCampeon,
+  lanzarConfetiPremio,
+  reproducirSonido,
+  setSilenciado
+} from './efectosGala'
 
 const PUNTOS_PODIO = { 1: 3, 2: 2, 3: 1 }
 const MEDALLA_INFO = {
@@ -7,6 +17,7 @@ const MEDALLA_INFO = {
   2: { icono: '🥈', nombre: 'PLATA', color: '#c0c0c0', bg: 'rgba(192, 192, 192, 0.08)' },
   3: { icono: '🥉', nombre: 'BRONCE', color: '#cd7f32', bg: 'rgba(205, 127, 50, 0.08)' }
 }
+const INICIO_CANCION_GANADOR = 0 // Cambia el 0 si quieres que empiece en otro segundo (ej: 45)
 
 const FRASES_DISCURSO = [
   'Ha sido un año muy largo...',
@@ -15,15 +26,6 @@ const FRASES_DISCURSO = [
   'Pero solo uno puede coronarse como el Campeón de Oro.',
   'Los dos candidatos con más puntos de toda la gala son...'
 ]
-
-const CONFETI_PIEZAS = Array.from({ length: 42 }, (_, i) => ({
-  id: i,
-  left: `${(i * 37) % 100}%`,
-  delay: `${((i * 19) % 25) / 10}s`,
-  duration: `${2.6 + ((i * 13) % 20) / 10}s`,
-  color: ['#ffd700', '#ff6b6b', '#646cff', '#4caf50', '#ff9800', '#ffffff'][i % 6],
-  size: 8 + (i % 6)
-}))
 
 const esUrlAudio = (url = '') => /\.(mp3|wav|ogg|m4a|aac|flac)(\?.*)?$/i.test(url)
 
@@ -64,6 +66,33 @@ export default function Resultados({ session, mostrarMedia = false }) {
   const [finalistasDesordenados, setFinalistasDesordenados] = useState([])
   const [cuentaAtras, setCuentaAtras] = useState(3)
   const [focoSuspense, setFocoSuspense] = useState(0)
+  const [sonidoActivo, setSonidoActivo] = useState(true)
+  const [redobleActivo, setRedobleActivo] = useState(false)
+  const [cancionSonando, setCancionSonando] = useState(false)
+  const campeonAnunciadoRef = useRef(false)
+
+  const manejarToggleCancion = () => {
+    detenerSonido('fanfarria')
+    const reproduciendo = alternarPausaSonido('cancionGanador', INICIO_CANCION_GANADOR, () =>
+      setCancionSonando(false)
+    )
+    setCancionSonando(reproduciendo)
+  }
+
+  const manejarToggleSonido = () => {
+    const nuevo = !sonidoActivo
+    setSonidoActivo(nuevo)
+    setSilenciado(!nuevo)
+    if (!nuevo) {
+      setRedobleActivo(false)
+      setCancionSonando(false)
+    } 
+  }
+
+  const manejarRedoble = () => {
+    const reproduciendo = alternarRedoble(() => setRedobleActivo(false))
+    setRedobleActivo(reproduciendo)
+  }
 
   const [cargando, setCargando] = useState(true)
   const [recargando, setRecargando] = useState(false)
@@ -438,8 +467,40 @@ export default function Resultados({ session, mostrarMedia = false }) {
     }
   }, [seccionActiva, pasoCeremonia, cuentaAtras])
 
+  useEffect(() => () => detenerSonidos(), [])
+
+  const hayCampeon = (top11[0]?.puntosTotales || 0) > 0
+
+  useEffect(() => {
+    if (seccionActiva !== 'campeon') return
+
+    if (pasoCeremonia === 'suspense') {
+      reproducirSonido('redoble', { loop: true })
+      return () => detenerSonido('redoble')
+    }
+
+    if (pasoCeremonia === 'ganador' && hayCampeon) {
+      if (!campeonAnunciadoRef.current) {
+        campeonAnunciadoRef.current = true
+        reproducirSonido('fanfarria', {
+          onFin: () => {
+            const sonando = reproducirSonido('cancionGanador', {
+              inicio: INICIO_CANCION_GANADOR,
+              reiniciar: false,
+              onFin: () => setCancionSonando(false)
+            })
+            setCancionSonando(sonando)
+          }
+        })
+      }
+      const detenerConfeti = lanzarConfetiCampeon()
+      return () => detenerConfeti()
+    }
+  }, [seccionActiva, pasoCeremonia, hayCampeon])
+
   const iniciarEntregaCampeon = () => {
     const dosPrimeros = top11.slice(0, 2)
+    campeonAnunciadoRef.current = false
     const mezclados =
       dosPrimeros.length === 2 && Math.random() < 0.5
         ? [dosPrimeros[1], dosPrimeros[0]]
@@ -606,6 +667,68 @@ export default function Resultados({ session, mostrarMedia = false }) {
     </button>
   )
 
+  const renderControlesSonido = (mostrarRedoble = false) => (
+    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+      {mostrarRedoble && (
+        <button
+          type="button"
+          onClick={manejarRedoble}
+          disabled={!sonidoActivo}
+          style={{
+            padding: '0.4rem 0.85rem',
+            borderRadius: 8,
+            cursor: sonidoActivo ? 'pointer' : 'not-allowed',
+            fontWeight: 'bold',
+            fontSize: '0.85rem',
+            border: redobleActivo ? '1px solid #ffd700' : '1px solid #666',
+            background: redobleActivo ? 'rgba(255, 215, 0, 0.22)' : 'rgba(255, 255, 255, 0.06)',
+            color: redobleActivo ? '#ffd700' : 'inherit',
+            opacity: sonidoActivo ? 1 : 0.45
+          }}
+        >
+          {redobleActivo ? '⏹ Parar redoble' : '🥁 Redoble'}
+        </button>
+      )}
+      {seccionActiva === 'campeon' &&
+        (pasoCeremonia === 'ganador' || pasoCeremonia === 'tabla') &&
+        hayCampeon && (
+          <button
+            type="button"
+            onClick={manejarToggleCancion}
+            disabled={!sonidoActivo}
+            style={{
+              padding: '0.4rem 0.85rem',
+              borderRadius: 8,
+              cursor: sonidoActivo ? 'pointer' : 'not-allowed',
+              fontWeight: 'bold',
+              fontSize: '0.85rem',
+              border: '1px solid #ffd700',
+              background: cancionSonando ? 'rgba(255, 215, 0, 0.22)' : 'rgba(255, 255, 255, 0.06)',
+              color: '#ffd700',
+              opacity: sonidoActivo ? 1 : 0.45
+            }}
+          >
+            {cancionSonando ? '⏸ Pausar canción' : '▶ Reanudar canción'}
+          </button>
+        )}
+      <button
+        type="button"
+        onClick={manejarToggleSonido}
+        title={sonidoActivo ? 'Silenciar efectos de sonido' : 'Activar efectos de sonido'}
+        style={{
+          padding: '0.4rem 0.7rem',
+          borderRadius: 8,
+          cursor: 'pointer',
+          fontSize: '0.9rem',
+          border: '1px solid #555',
+          background: sonidoActivo ? 'rgba(255, 255, 255, 0.06)' : 'rgba(255, 107, 107, 0.16)'
+        }}
+      >
+        {sonidoActivo ? '🔊' : '🔇'}
+      </button>
+    </div>
+  )
+
   const renderBarraVolver = (tituloSeccion) => (
     <div
       style={{
@@ -624,10 +747,14 @@ export default function Resultados({ session, mostrarMedia = false }) {
         onClick={() => {
           setSeccionActiva(null)
           setPremioEspecialActivoId(null)
+          detenerSonidos()
+          setRedobleActivo(false)
           setIndiceNormalActivo(0)
           setRevelados({})
           setPasoCeremonia('intro')
           window.scrollTo({ top: 0, behavior: 'smooth' })
+          setCancionSonando(false)
+          campeonAnunciadoRef.current = false
         }}
         style={{
           padding: '0.45rem 0.9rem',
@@ -1018,9 +1145,16 @@ export default function Resultados({ session, mostrarMedia = false }) {
                           <button
                             key={claveReveal}
                             type="button"
-                            onClick={() =>
+                            onClick={() => {
                               setRevelados((prev) => ({ ...prev, [claveReveal]: true }))
-                            }
+                              setRedobleActivo(false)
+                              if (item.posicion === 1) {
+                                lanzarConfetiPremio('#ffd700')
+                                reproducirSonido('aplausos')
+                              } else {
+                                detenerSonido('redoble')
+                              }
+                            }}
                             style={{
                               width: '100%',
                               padding: '2.2rem 1.5rem',
@@ -1167,12 +1301,19 @@ export default function Resultados({ session, mostrarMedia = false }) {
             <p>No hay premios especiales todavía.</p>
           ) : (
             <div style={{ display: 'grid', gap: '1.2rem' }}>
-              {resultadosEspeciales.map(({ premio, totalVotos }, idx) => (
+              {resultadosEspeciales.map(({ premio, totalVotos, ganadores }, idx) => (
                 <button
                   key={premio.id}
                   type="button"
                   onClick={() => {
                     setPremioEspecialActivoId(premio.id)
+                    setRedobleActivo(false)
+                    if (ganadores.length > 0) {
+                      lanzarConfetiPremio('#f5b942')
+                      reproducirSonido('aplausos')
+                    } else {
+                      detenerSonido('redoble')
+                    }
                     window.scrollTo({ top: 0, behavior: 'smooth' })
                   }}
                   style={{
@@ -1247,6 +1388,7 @@ export default function Resultados({ session, mostrarMedia = false }) {
             type="button"
             onClick={() => {
               setPremioEspecialActivoId(null)
+              detenerSonidos()
               window.scrollTo({ top: 0, behavior: 'smooth' })
             }}
             style={{
@@ -1263,6 +1405,7 @@ export default function Resultados({ session, mostrarMedia = false }) {
               {totalVotos} {totalVotos === 1 ? 'voto emitido' : 'votos emitidos'}
             </small>
             {renderBotonRecargar()}
+            {renderControlesSonido(false)}
           </div>
         </div>
 
@@ -1666,33 +1809,6 @@ export default function Resultados({ session, mostrarMedia = false }) {
       {/* PASO 4: GANADOR + CONFETI + RAZONES Y PROPUESTAS MÁS VOTADAS */}
       {pasoCeremonia === 'ganador' && campeon && (
         <div style={{ position: 'relative' }}>
-          {/* Lluvia de confeti CSS */}
-          <div
-            style={{
-              position: 'fixed',
-              inset: 0,
-              pointerEvents: 'none',
-              overflow: 'hidden',
-              zIndex: 50
-            }}
-          >
-            {CONFETI_PIEZAS.map((p) => (
-              <span
-                key={p.id}
-                style={{
-                  position: 'absolute',
-                  top: '-5vh',
-                  left: p.left,
-                  width: p.size,
-                  height: p.size * 1.4,
-                  background: p.color,
-                  borderRadius: 2,
-                  animation: `galaConfeti ${p.duration} linear ${p.delay} 2 forwards`
-                }}
-              />
-            ))}
-          </div>
-
           {/* Tarjeta principal del Campeón */}
           <section
             style={{
