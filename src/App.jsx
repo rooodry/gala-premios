@@ -319,7 +319,14 @@ export default function App() {
           <Route path="/gala" element={<Gala session={session} onCambioFase={setFase} />} />
           <Route
             path="/premio/:id"
-            element={<PremioDetalle session={session} mostrarMedia={mostrarMedia} fase={fase} />}
+            element={
+              <PremioDetalle
+                session={session}
+                mostrarMedia={mostrarMedia}
+                fase={fase}
+                premioActualId={premioEnDirecto?.id || null}
+              />
+            }
           />
           <Route path="/candidatos" element={<Candidatos session={session} />} />
           <Route

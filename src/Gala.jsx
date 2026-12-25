@@ -1,6 +1,11 @@
 import { useEffect, useState, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase, ADMIN_EMAIL } from './supabaseClient'
+import {
+  esAudioPropuesta,
+  optimizarImagenCloudinary,
+  obtenerFrameVideoCloudinary
+} from './mediaHelpers'
 
 function barajar(array) {
   const copia = [...array]
@@ -51,6 +56,7 @@ export default function Gala({ session, onCambioFase }) {
   const [catIndex, setCatIndex] = useState(0)
   const [slideIndex, setSlideIndex] = useState(-1)
   const [terminando, setTerminando] = useState(false)
+  const [fotoAmpliada, setFotoAmpliada] = useState(null)
 
   // Radar de votos en directo para la categoría actual
   const [votosActuales, setVotosActuales] = useState({ completos: 0, parciales: 0 })
@@ -128,6 +134,7 @@ export default function Gala({ session, onCambioFase }) {
     setGuion(bloques)
     setCatIndex(0)
     setSlideIndex(-1)
+    setFotoAmpliada(null)
     setGalaIniciada(true)
     await actualizarPremioEnDirecto(null, false)
   }
@@ -194,6 +201,7 @@ export default function Gala({ session, onCambioFase }) {
 
   const siguiente = useCallback(() => {
     if (!bloqueActual) return
+    setFotoAmpliada(null)
     if (slideIndex < bloqueActual.items.length) {
       setSlideIndex((s) => s + 1)
     } else if (catIndex < guion.length - 1) {
@@ -204,6 +212,7 @@ export default function Gala({ session, onCambioFase }) {
 
   const anterior = useCallback(() => {
     if (!bloqueActual) return
+    setFotoAmpliada(null)
     if (slideIndex > -1) {
       setSlideIndex((s) => s - 1)
     } else if (catIndex > 0) {
@@ -213,16 +222,23 @@ export default function Gala({ session, onCambioFase }) {
     }
   }, [bloqueActual, slideIndex, catIndex, guion])
 
-  // Atajos de teclado (flechas izquierda / derecha)
+  // Atajos de teclado (flechas izquierda / derecha y Esc para cerrar foto ampliada)
   useEffect(() => {
     if (!galaIniciada) return
     const onKeyDown = (e) => {
+      if (e.key === 'Escape' && fotoAmpliada) {
+        setFotoAmpliada(null)
+        return
+      }
+      if (fotoAmpliada) return
+      if (e.target?.tagName === 'VIDEO' || e.target?.tagName === 'AUDIO') return
+
       if (e.key === 'ArrowRight') siguiente()
       if (e.key === 'ArrowLeft') anterior()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [galaIniciada, siguiente, anterior])
+  }, [galaIniciada, siguiente, anterior, fotoAmpliada])
 
   const terminarYPasarAResultados = async () => {
     setTerminando(true)
@@ -235,55 +251,59 @@ export default function Gala({ session, onCambioFase }) {
     navigate('/resultados')
   }
 
-  const renderMedia = (p) => (
-    <>
-      {p.media_url && (
-        <div style={{ margin: '1rem 0', textAlign: 'center' }}>
-          {p.media_tipo === 'imagen' && (
-            <img
-              src={p.media_url}
-              alt={p.titulo}
-              style={{ maxWidth: '100%', maxHeight: '55vh', objectFit: 'contain', borderRadius: 12 }}
-            />
-          )}
-          {p.media_tipo === 'video' && (
-            <video
-              key={p.id}
-              src={p.media_url}
-              controls
-              playsInline
-              style={{ maxWidth: '100%', maxHeight: '55vh', borderRadius: 12 }}
-            />
-          )}
-          {p.media_tipo === 'audio' && (
-            <audio key={p.id} src={p.media_url} controls style={{ width: '100%', maxWidth: 500 }} />
-          )}
-        </div>
-      )}
+  const renderMedia = (p) => {
+    const esAudio = esAudioPropuesta(p)
 
-      {p.drive_url && (
-        <div style={{ margin: '0.8rem 0', textAlign: 'center' }}>
-          <a
-            href={p.drive_url}
-            target="_blank"
-            rel="noopener noreferrer"
-            style={{
-              display: 'inline-block',
-              padding: '0.6rem 1.2rem',
-              borderRadius: 8,
-              border: '1px solid #8c92ff',
-              background: 'rgba(100, 108, 255, 0.15)',
-              color: '#b4b8ff',
-              fontWeight: 'bold',
-              textDecoration: 'none'
-            }}
-          >
-            Abrir archivo en Google Drive ↗
-          </a>
-        </div>
-      )}
-    </>
-  )
+    return (
+      <>
+        {p.media_url && (
+          <div style={{ margin: '1rem 0', textAlign: 'center' }}>
+            {p.media_tipo === 'imagen' && (
+              <img
+                src={p.media_url}
+                alt={p.titulo}
+                style={{ maxWidth: '100%', maxHeight: '55vh', objectFit: 'contain', borderRadius: 12 }}
+              />
+            )}
+            {p.media_tipo === 'video' && !esAudio && (
+              <video
+                key={p.id}
+                src={p.media_url}
+                controls
+                playsInline
+                style={{ maxWidth: '100%', maxHeight: '55vh', borderRadius: 12 }}
+              />
+            )}
+            {esAudio && (
+              <audio key={p.id} src={p.media_url} controls style={{ width: '100%', maxWidth: 500 }} />
+            )}
+          </div>
+        )}
+
+        {p.drive_url && (
+          <div style={{ margin: '0.8rem 0', textAlign: 'center' }}>
+            <a
+              href={p.drive_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                display: 'inline-block',
+                padding: '0.6rem 1.2rem',
+                borderRadius: 8,
+                border: '1px solid #8c92ff',
+                background: 'rgba(100, 108, 255, 0.15)',
+                color: '#b4b8ff',
+                fontWeight: 'bold',
+                textDecoration: 'none'
+              }}
+            >
+              Abrir archivo en Google Drive ↗
+            </a>
+          </div>
+        )}
+      </>
+    )
+  }
 
   if (!esAdmin) {
     return <p style={{ textAlign: 'center', marginTop: '3rem' }}>Solo el presentador puede acceder a esta vista.</p>
@@ -586,32 +606,101 @@ export default function Gala({ session, onCambioFase }) {
             <div
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))',
-                gap: '0.8rem'
+                gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
+                gap: '1rem'
               }}
             >
               {items.map((item, idx) => {
                 const p = item.propuesta
+                const esAudio = esAudioPropuesta(p)
                 const noms = (p.propuesta_candidatos || [])
                   .map((pc) => pc.candidatos?.nombre)
                   .filter(Boolean)
+                const posterVideo =
+                  p.media_tipo === 'video' && !esAudio
+                    ? obtenerFrameVideoCloudinary(p.media_url, 800)
+                    : null
+
                 return (
                   <div
                     key={p.id}
                     style={{
-                      padding: '0.8rem 1rem',
-                      borderRadius: 10,
+                      padding: '0.9rem',
+                      borderRadius: 12,
                       border: '1px solid #444',
-                      background: 'rgba(0, 0, 0, 0.25)'
+                      background: 'rgba(0, 0, 0, 0.35)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.6rem'
                     }}
                   >
-                    <strong>
-                      {idx + 1}. {p.titulo}
-                    </strong>
-                    {noms.length > 0 && (
-                      <div style={{ fontSize: '0.85rem', opacity: 0.7, marginTop: '0.25rem' }}>
-                        {noms.join(', ')}
-                      </div>
+                    <div>
+                      <strong style={{ fontSize: '1.05rem' }}>
+                        {idx + 1}. {p.titulo}
+                      </strong>
+                      {noms.length > 0 && (
+                        <div style={{ fontSize: '0.85rem', opacity: 0.75, marginTop: '0.2rem' }}>
+                          {noms.join(', ')}
+                        </div>
+                      )}
+                    </div>
+
+                    {p.media_url && p.media_tipo === 'imagen' && (
+                      <img
+                        src={optimizarImagenCloudinary(p.media_url, 800)}
+                        alt={p.titulo}
+                        onClick={() => setFotoAmpliada({ url: p.media_url, titulo: p.titulo })}
+                        title="Haz clic para ampliar"
+                        style={{
+                          width: '100%',
+                          height: 190,
+                          objectFit: 'contain',
+                          borderRadius: 8,
+                          background: '#111',
+                          cursor: 'zoom-in'
+                        }}
+                      />
+                    )}
+
+                    {p.media_url && p.media_tipo === 'video' && !esAudio && (
+                      <video
+                        src={p.media_url}
+                        poster={posterVideo || undefined}
+                        controls
+                        playsInline
+                        preload="none"
+                        style={{
+                          width: '100%',
+                          height: 190,
+                          borderRadius: 8,
+                          background: '#000'
+                        }}
+                      />
+                    )}
+
+                    {p.media_url && esAudio && (
+                      <audio
+                        src={p.media_url}
+                        controls
+                        preload="none"
+                        style={{ width: '100%', marginTop: 'auto' }}
+                      />
+                    )}
+
+                    {p.drive_url && (
+                      <a
+                        href={p.drive_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{
+                          fontSize: '0.85rem',
+                          color: '#b4b8ff',
+                          textDecoration: 'none',
+                          fontWeight: 'bold'
+                        }}
+                      >
+                        Abrir en Google Drive ↗
+                      </a>
                     )}
                   </div>
                 )
@@ -707,6 +796,34 @@ export default function Gala({ session, onCambioFase }) {
           </button>
         )}
       </div>
+
+      {/* Visor de foto ampliada al hacer clic en la pantalla de votación */}
+      {fotoAmpliada && (
+        <div
+          onClick={() => setFotoAmpliada(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9999,
+            background: 'rgba(0, 0, 0, 0.9)',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '2rem',
+            cursor: 'zoom-out'
+          }}
+        >
+          <img
+            src={fotoAmpliada.url}
+            alt={fotoAmpliada.titulo}
+            style={{ maxWidth: '92vw', maxHeight: '82vh', objectFit: 'contain', borderRadius: 12 }}
+          />
+          <p style={{ color: '#fff', marginTop: '1rem', fontSize: '1.1rem' }}>
+            {fotoAmpliada.titulo} <span style={{ opacity: 0.6 }}>(clic o Esc para cerrar)</span>
+          </p>
+        </div>
+      )}
     </div>
   )
 }

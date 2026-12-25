@@ -2,6 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { supabase, ADMIN_EMAIL, DRIVE_FOLDER_URL } from './supabaseClient'
 import { uploadMedia } from './uploadMedia'
+import {
+  esAudioPropuesta,
+  optimizarImagenCloudinary,
+  obtenerFrameVideoCloudinary
+} from './mediaHelpers'
 
 const MAX_FILE_SIZE = 40 * 1024 * 1024 // 40 MB
 
@@ -11,7 +16,12 @@ const MEDALLAS = [
   { puntos: 1, label: '🥉 Bronce (1)', color: '#cd7f32', textColor: '#fff' }
 ]
 
-export default function PremioDetalle({ session, mostrarMedia = true, fase = 'propuestas' }) {
+export default function PremioDetalle({
+  session,
+  mostrarMedia = true,
+  fase = 'propuestas',
+  premioActualId = null
+}) {
   const { id } = useParams()
   const fileInputRef = useRef(null)
 
@@ -54,6 +64,11 @@ export default function PremioDetalle({ session, mostrarMedia = true, fase = 'pr
   const esAdmin = session.user.email === ADMIN_EMAIL
   const enPropuestas = fase === 'propuestas'
   const enVotaciones = fase === 'votaciones'
+
+  // Muestra fotos optimizadas + frame de vídeo solo en el premio abierto en "¡A VOTAR!" (cero spoilers)
+  const mostrarPreviewVotacion = Boolean(
+    premioActualId && String(premioActualId) === String(id)
+  )
 
   const cargarDatos = async () => {
     setCargando(true)
@@ -629,52 +644,136 @@ export default function PremioDetalle({ session, mostrarMedia = true, fase = 'pr
               </div>
             )}
 
-            {p.media_url && (mostrarMedia || mediaDestapados[p.id]) ? (
-              <>
-                {p.media_tipo === 'imagen' && (
-                  <img
-                    src={p.media_url}
-                    alt={p.titulo}
-                    style={{ width: '100%', maxHeight: 500, objectFit: 'contain', borderRadius: 8 }}
-                  />
-                )}
-                {p.media_tipo === 'video' && (
-                  <video
-                    src={p.media_url}
-                    controls
-                    playsInline
-                    style={{ width: '100%', maxHeight: 500, borderRadius: 8 }}
-                  />
-                )}
-              </>
-            ) : p.media_url ? (
-              <div
-                style={{
-                  padding: '0.9rem',
-                  borderRadius: 8,
-                  border: '1px dashed #666',
-                  background: 'rgba(255, 255, 255, 0.03)',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: '0.8rem',
-                  flexWrap: 'wrap'
-                }}
-              >
-                <span style={{ opacity: 0.75, fontSize: '0.9rem' }}>
-                  {p.media_tipo === 'video' ? 'Vídeo adjunto' : 'Foto adjunta'} (oculto hasta la gala)
-                </span>
-                {esAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => setMediaDestapados((prev) => ({ ...prev, [p.id]: true }))}
-                    style={{ padding: '0.3rem 0.7rem', fontSize: '0.8rem', cursor: 'pointer' }}
-                  >
-                    Ver (solo admin)
-                  </button>
-                )}
-              </div>
-            ) : null}
+            {(() => {
+              if (!p.media_url) return null
+
+              const esAudio = esAudioPropuesta(p)
+              const mostrarCompleto = mostrarMedia || Boolean(mediaDestapados[p.id])
+
+              // 1) Media completo (Media: Visible o destapado manualmente por admin)
+              if (mostrarCompleto) {
+                return (
+                  <>
+                    {p.media_tipo === 'imagen' && (
+                      <img
+                        src={p.media_url}
+                        alt={p.titulo}
+                        style={{ width: '100%', maxHeight: 500, objectFit: 'contain', borderRadius: 8 }}
+                      />
+                    )}
+                    {p.media_tipo === 'video' && !esAudio && (
+                      <video
+                        src={p.media_url}
+                        controls
+                        playsInline
+                        style={{ width: '100%', maxHeight: 500, borderRadius: 8 }}
+                      />
+                    )}
+                    {esAudio && (
+                      <audio src={p.media_url} controls style={{ width: '100%' }} />
+                    )}
+                  </>
+                )
+              }
+
+              // 2) Modo votación en directo: foto optimizada o frame ligero del vídeo
+              if (mostrarPreviewVotacion && !esAudio) {
+                if (p.media_tipo === 'imagen') {
+                  return (
+                    <img
+                      src={optimizarImagenCloudinary(p.media_url, 600)}
+                      alt={p.titulo}
+                      loading="lazy"
+                      style={{
+                        width: '100%',
+                        maxHeight: 360,
+                        objectFit: 'contain',
+                        borderRadius: 8,
+                        background: '#111'
+                      }}
+                    />
+                  )
+                }
+
+                if (p.media_tipo === 'video') {
+                  const frameUrl = obtenerFrameVideoCloudinary(p.media_url, 600)
+                  if (frameUrl) {
+                    return (
+                      <div
+                        style={{
+                          position: 'relative',
+                          borderRadius: 8,
+                          overflow: 'hidden',
+                          background: '#111'
+                        }}
+                      >
+                        <img
+                          src={frameUrl}
+                          alt={`Vista previa de ${p.titulo}`}
+                          loading="lazy"
+                          style={{
+                            width: '100%',
+                            maxHeight: 360,
+                            objectFit: 'contain',
+                            display: 'block'
+                          }}
+                        />
+                        <span
+                          style={{
+                            position: 'absolute',
+                            bottom: 8,
+                            right: 8,
+                            padding: '0.2rem 0.6rem',
+                            borderRadius: 6,
+                            background: 'rgba(0, 0, 0, 0.78)',
+                            color: '#fff',
+                            fontSize: '0.8rem',
+                            fontWeight: 'bold'
+                          }}
+                        >
+                          🎬 Vídeo (frame)
+                        </span>
+                      </div>
+                    )
+                  }
+                }
+              }
+
+              // 3) Oculto (fuera de votación en directo o si es audio)
+              return (
+                <div
+                  style={{
+                    padding: '0.9rem',
+                    borderRadius: 8,
+                    border: '1px dashed #666',
+                    background: 'rgba(255, 255, 255, 0.03)',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '0.8rem',
+                    flexWrap: 'wrap'
+                  }}
+                >
+                  <span style={{ opacity: 0.75, fontSize: '0.9rem' }}>
+                    {esAudio
+                      ? 'Audio adjunto'
+                      : p.media_tipo === 'video'
+                      ? 'Vídeo adjunto'
+                      : 'Foto adjunta'}{' '}
+                    (oculto hasta la gala)
+                  </span>
+                  {esAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => setMediaDestapados((prev) => ({ ...prev, [p.id]: true }))}
+                      style={{ padding: '0.3rem 0.7rem', fontSize: '0.8rem', cursor: 'pointer' }}
+                    >
+                      Ver (solo admin)
+                    </button>
+                  )}
+                </div>
+              )
+            })()}
 
             {/* BOTONES DE VOTACIÓN (Oro, Plata, Bronce) en premios normales */}
             {!esEspecial && enVotaciones && (
