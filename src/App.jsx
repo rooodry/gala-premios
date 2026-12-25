@@ -364,7 +364,7 @@ export default function App() {
         }
       >
         <Routes>
-          <Route path="/" element={<Home session={session} fase={fase} />} />
+          <Route path="/" element={<Home session={session} fase={fase} esAuxiliar={esAuxiliar} />} />
           <Route path="/gala" element={<Gala session={session} onCambioFase={setFase} />} />
           <Route
             path="/premio/:id"
