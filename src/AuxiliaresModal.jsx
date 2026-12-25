@@ -107,7 +107,7 @@ export default function AuxiliaresModal({ abierto, onCerrar }) {
         </div>
 
         <p style={{ margin: '0 0 1rem 0', fontSize: '0.88rem', opacity: 0.78 }}>
-          Solo pueden editar y borrar propuestas/nominaciones y mencionar candidatos en fase de propuestas.
+          Solo pueden editar y borrar categorías, propuestas/nominaciones y mencionar candidatos en fase de propuestas.
           No pueden ver archivos ocultos, empezar la gala ni tocar la configuración.
         </p>
 

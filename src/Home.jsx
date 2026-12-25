@@ -8,7 +8,7 @@ const normalizar = (texto = '') =>
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
 
-export default function Home({ session, fase = 'propuestas' }) {
+export default function Home({ session, fase = 'propuestas', esAuxiliar = false }) {
   const [premios, setPremios] = useState([])
   const [misVotosNormales, setMisVotosNormales] = useState([])
   const [misVotosEspeciales, setMisVotosEspeciales] = useState([])
@@ -27,9 +27,10 @@ export default function Home({ session, fase = 'propuestas' }) {
   const [editEspecial, setEditEspecial] = useState(false)
   const [guardandoEdit, setGuardandoEdit] = useState(false)
 
-  const esAdmin = session.user.email === ADMIN_EMAIL
+  const esAdmin = (session.user.email || '').toLowerCase() === ADMIN_EMAIL.toLowerCase()
   const enPropuestas = fase === 'propuestas'
   const enVotaciones = fase === 'votaciones'
+  const puedeModerar = esAdmin || (esAuxiliar && enPropuestas)
   const nombreUsuario =
     session.user.user_metadata?.nombre || session.user.email.split('@')[0]
 
@@ -105,13 +106,17 @@ export default function Home({ session, fase = 'propuestas' }) {
     if (!editTitulo.trim()) return
 
     setGuardandoEdit(true)
+    const cambios = {
+      titulo: editTitulo.trim(),
+      descripcion: editDescripcion.trim() || null
+    }
+    if (esAdmin) {
+      cambios.tipo = editEspecial ? 'especial' : 'normal'
+    }
+
     const { data, error } = await supabase
       .from('premios')
-      .update({
-        titulo: editTitulo.trim(),
-        descripcion: editDescripcion.trim() || null,
-        tipo: editEspecial ? 'especial' : 'normal'
-      })
+      .update(cambios)
       .eq('id', premioId)
       .select()
       .single()
@@ -172,8 +177,8 @@ export default function Home({ session, fase = 'propuestas' }) {
 
   const renderTarjetaPremio = (premio) => {
     const esMio = premio.creado_por === session.user.id
-    const puedeGestionar = (enPropuestas && esMio) || esAdmin
-    const estaEditando = editandoId === premio.id
+    const puedeGestionar = (enPropuestas && esMio) || puedeModerar
+    const estaEditando = editandoId === premio.id && puedeModerar
     const destacado = premio.tipo === 'especial'
     const estadoVoto = getEstadoVoto(premio)
 
@@ -278,7 +283,7 @@ export default function Home({ session, fase = 'propuestas' }) {
 
             {puedeGestionar && (
               <div style={{ display: 'flex', gap: '0.4rem', flexShrink: 0 }}>
-                {esAdmin && (
+                {puedeModerar && (
                   <button
                     type="button"
                     onClick={() => iniciarEdicion(premio)}
