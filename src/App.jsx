@@ -113,11 +113,11 @@ useEffect(() => {
         <nav style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap' }}>
         <Link to="/" style={{ fontWeight: 'bold', textDecoration: 'none' }}>Premios</Link>
         <Link to="/candidatos" style={{ fontWeight: 'bold', textDecoration: 'none' }}>Candidatos</Link>
-        {esAdmin && (
-          <Link to="/resultados" style={{ fontWeight: 'bold', textDecoration: 'none', color: '#f5b942' }}>
-            Resultados
-          </Link>
-        )}
+        {(esAdmin || fase === 'cerrado') && (
+        <Link to="/resultados" style={{ fontWeight: 'bold', textDecoration: 'none', color: '#f5b942' }}>
+          Resultados
+        </Link>
+      )}
         {esAdmin && (
   <Link
     to="/gala"
@@ -209,8 +209,16 @@ useEffect(() => {
           />
           <Route path="/candidatos" element={<Candidatos />} />
           <Route
-          path="/resultados"
-          element={<Resultados session={session} mostrarMedia={mostrarMedia} />}
+            path="/resultados"
+            element={
+              <Resultados
+                session={session}
+                mostrarMedia={mostrarMedia}
+                fase={fase}
+                modoGala={modoGala}
+                alternarModoGala={alternarModoGala}
+              />
+            }
           />
         </Routes>
       </main>
