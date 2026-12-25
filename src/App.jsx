@@ -7,6 +7,7 @@ import PremioDetalle from './PremioDetalle'
 import Candidatos from './Candidatos'
 import Resultados from './Resultados'
 import Gala from './Gala'
+import AuxiliaresModal from './AuxiliaresModal'
 
 function BannerDirecto({ premioEnDirecto, modoGala }) {
   const { pathname } = useLocation()
@@ -59,6 +60,8 @@ export default function App() {
   const [actualizandoMedia, setActualizandoMedia] = useState(false)
   const [premioEnDirecto, setPremioEnDirecto] = useState(null)
   const [modoGala, setModoGala] = useState(false)
+  const [esAuxiliar, setEsAuxiliar] = useState(false)
+  const [mostrarAuxiliares, setMostrarAuxiliares] = useState(false)
 
   // 1. Comprobar sesión al iniciar y escuchar cambios
   useEffect(() => {
@@ -94,24 +97,41 @@ export default function App() {
     return () => document.removeEventListener('fullscreenchange', manejarFullscreen)
   }, [])
 
-  // 3. Cargar y sincronizar configuración global (fase, media y premio en directo)
+  // 3. Cargar y sincronizar configuración global (fase, media, premio en directo y rol auxiliar)
   useEffect(() => {
-    if (!session) return
+    if (!session) {
+      setEsAuxiliar(false)
+      setMostrarAuxiliares(false)
+      return
+    }
 
     const comprobarDirecto = async () => {
-      const { data } = await supabase
-        .from('configuracion')
-        .select('id, fase, mostrar_media, premio_actual_id, premios:premio_actual_id(id, titulo)')
-        .eq('id', 1)
-        .single()
+      const emailActual = (session.user.email || '').toLowerCase()
 
-      if (data) {
-        setConfigId(data.id)
-        setFase(data.fase)
-        if (typeof data.mostrar_media === 'boolean') {
-          setMostrarMedia(data.mostrar_media)
+      const [resConfig, resAux] = await Promise.all([
+        supabase
+          .from('configuracion')
+          .select('id, fase, mostrar_media, premio_actual_id, premios:premio_actual_id(id, titulo)')
+          .eq('id', 1)
+          .single(),
+        supabase
+          .from('auxiliares')
+          .select('email')
+          .eq('email', emailActual)
+          .maybeSingle()
+      ])
+
+      if (resConfig.data) {
+        setConfigId(resConfig.data.id)
+        setFase(resConfig.data.fase)
+        if (typeof resConfig.data.mostrar_media === 'boolean') {
+          setMostrarMedia(resConfig.data.mostrar_media)
         }
-        setPremioEnDirecto(data.premios || null)
+        setPremioEnDirecto(resConfig.data.premios || null)
+      }
+
+      if (!resAux.error) {
+        setEsAuxiliar(Boolean(resAux.data))
       }
     }
 
@@ -185,7 +205,7 @@ export default function App() {
     session.user.user_metadata?.full_name ||
     session.user.email.split('@')[0]
 
-  const esAdmin = session.user.email === ADMIN_EMAIL
+  const esAdmin = (session.user.email || '').toLowerCase() === ADMIN_EMAIL.toLowerCase()
 
   return (
     <BrowserRouter>
@@ -258,6 +278,22 @@ export default function App() {
 
                 <button
                   type="button"
+                  onClick={() => setMostrarAuxiliares(true)}
+                  style={{
+                    padding: '0.35rem 0.65rem',
+                    fontSize: '0.85rem',
+                    cursor: 'pointer',
+                    borderRadius: 6,
+                    border: '1px solid #8c92ff',
+                    color: '#b4b8ff',
+                    background: 'transparent'
+                  }}
+                >
+                  🛡️ Auxiliares
+                </button>
+
+                <button
+                  type="button"
                   onClick={alternarModoGala}
                   style={{
                     padding: '0.35rem 0.7rem',
@@ -276,6 +312,19 @@ export default function App() {
             )}
 
             <span>Hola, <strong>{nombreUsuario}</strong></span>
+            {esAuxiliar && !esAdmin && (
+              <span
+                style={{
+                  fontSize: '0.75rem',
+                  padding: '0.15rem 0.5rem',
+                  borderRadius: 12,
+                  border: '1px solid #8c92ff',
+                  color: '#b4b8ff'
+                }}
+              >
+                Auxiliar
+              </span>
+            )}
             <button onClick={() => supabase.auth.signOut()}>Cerrar sesión</button>
           </div>
         </header>
@@ -325,6 +374,7 @@ export default function App() {
                 mostrarMedia={mostrarMedia}
                 fase={fase}
                 premioActualId={premioEnDirecto?.id || null}
+                esAuxiliar={esAuxiliar}
               />
             }
           />
@@ -343,6 +393,13 @@ export default function App() {
           />
         </Routes>
       </main>
+
+      {esAdmin && (
+        <AuxiliaresModal
+          abierto={mostrarAuxiliares}
+          onCerrar={() => setMostrarAuxiliares(false)}
+        />
+      )}
     </BrowserRouter>
   )
 }

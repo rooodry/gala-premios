@@ -20,7 +20,8 @@ export default function PremioDetalle({
   session,
   mostrarMedia = true,
   fase = 'propuestas',
-  premioActualId = null
+  premioActualId = null,
+  esAuxiliar = false
 }) {
   const { id } = useParams()
   const fileInputRef = useRef(null)
@@ -61,9 +62,10 @@ export default function PremioDetalle({
   const nombreUsuario =
     session.user.user_metadata?.nombre || session.user.email.split('@')[0]
 
-  const esAdmin = session.user.email === ADMIN_EMAIL
+  const esAdmin = (session.user.email || '').toLowerCase() === ADMIN_EMAIL.toLowerCase()
   const enPropuestas = fase === 'propuestas'
   const enVotaciones = fase === 'votaciones'
+  const puedeModerar = esAdmin || (esAuxiliar && enPropuestas)
 
   // Muestra fotos optimizadas + frame de vídeo solo en el premio abierto en "¡A VOTAR!" (cero spoilers)
   const mostrarPreviewVotacion = Boolean(
@@ -504,8 +506,8 @@ export default function PremioDetalle({
 
   const renderTarjetaPropuesta = (p) => {
     const esMia = p.creado_por === session.user.id
-    const puedeEditar = (enPropuestas && esMia) || esAdmin
-    const estaEditando = editandoId === p.id
+    const puedeEditar = (enPropuestas && esMia) || puedeModerar
+    const estaEditando = editandoId === p.id && puedeEditar
     const nominados = (p.propuesta_candidatos || []).map((pc) => pc.candidatos).filter(Boolean)
     const votoActual = misVotosNormales.find((v) => v.propuesta_id === p.id)
 
@@ -648,7 +650,7 @@ export default function PremioDetalle({
               if (!p.media_url) return null
 
               const esAudio = esAudioPropuesta(p)
-              const mostrarCompleto = mostrarMedia || Boolean(mediaDestapados[p.id])
+              const mostrarCompleto = mostrarMedia || (esAdmin && Boolean(mediaDestapados[p.id]))
 
               // 1) Media completo (Media: Visible o destapado manualmente por admin)
               if (mostrarCompleto) {
